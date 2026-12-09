@@ -152,20 +152,31 @@ def get_recommendations(request):
             'has_pet': request.data.get('has_pet', False),
         }
 
-        results = recommend(preferences)
+        include_all = request.data.get('include_all') is True
+        results = recommend(preferences, include_all=include_all)
 
-        response_data = []
-        for item in results:
-            serializer = NeighborhoodDetailSerializer(
-                item['neighborhood']
-            )
-            data = serializer.data
-            data['match_score'] = item['match_score']
-            data['match_percentage'] = item['match_percentage']
-            data['reasons'] = item['reasons']
-            response_data.append(data)
+        def serialize_matches(items):
+            response_data = []
+            for item in items:
+                data = NeighborhoodDetailSerializer(item['neighborhood']).data
+                data['match_score'] = item['match_score']
+                data['match_percentage'] = item['match_percentage']
+                data['reasons'] = item['reasons']
+                response_data.append(data)
+            return response_data
 
-        return Response(response_data)
+        if include_all:
+            map_scores = serialize_matches(results['map_scores'])
+            by_id = {item['id']: item for item in map_scores}
+            return Response({
+                'recommendations': [
+                    by_id[item['neighborhood'].pk]
+                    for item in results['recommendations']
+                ],
+                'map_scores': map_scores,
+            })
+
+        return Response(serialize_matches(results))
 
     except Exception as e:
         return Response(
