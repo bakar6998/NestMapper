@@ -1,7 +1,7 @@
 from .models import Neighborhood, NeighborhoodScore
 
 
-def get_recommendations(preferences):
+def get_recommendations(preferences, *, include_all=False):
     """
     Main recommendation function.
     Takes user preferences and returns
@@ -21,7 +21,8 @@ def get_recommendations(preferences):
     """
 
     # Step 1 — Get all neighborhoods
-    neighborhoods = Neighborhood.objects.all()
+    all_neighborhoods = Neighborhood.objects.select_related('rent', 'scores')
+    neighborhoods = all_neighborhoods
 
     # Step 2 — Filter by borough
     borough = preferences.get('borough', 'Any')
@@ -54,7 +55,7 @@ def get_recommendations(preferences):
 
     # Step 5 — Calculate match score
     scored = []
-    for n in affordable:
+    for n in all_neighborhoods if include_all else affordable:
         try:
             score = n.scores
             match_score = (
@@ -84,7 +85,16 @@ def get_recommendations(preferences):
         reverse=True
     )
 
-    # Step 7 — Return top 5
+    if include_all:
+        eligible_ids = {neighborhood.pk for neighborhood in affordable}
+        return {
+            'recommendations': [
+                item for item in scored
+                if item['neighborhood'].pk in eligible_ids
+            ][:5],
+            'map_scores': scored,
+        }
+
     return scored[:5]
 
 
