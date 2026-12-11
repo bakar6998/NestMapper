@@ -8,6 +8,7 @@ type NeighborhoodMapProps = {
   neighborhoods?: any[]
   recommendations?: any[]
   recommendationMode?: boolean
+  showFullMatchColors?: boolean
   onNeighborhoodClick?: (neighborhood: any, recommendation?: any) => void
 }
 
@@ -207,6 +208,7 @@ export default function NeighborhoodMap({
   neighborhoods = [],
   recommendations = emptyRecommendations,
   recommendationMode = recommendations.length > 0,
+  showFullMatchColors = recommendations.length > 5,
   onNeighborhoodClick,
 }: NeighborhoodMapProps) {
   const mapContainer = useRef<HTMLDivElement | null>(null)
@@ -216,6 +218,7 @@ export default function NeighborhoodMap({
   const neighborhoodsRef = useRef(neighborhoods)
   const recommendationsRef = useRef(recommendations)
   const recommendationModeRef = useRef(recommendationMode)
+  const showFullMatchColorsRef = useRef(showFullMatchColors)
   const onNeighborhoodClickRef = useRef(onNeighborhoodClick)
 
   const [selectedLayer, setSelectedLayer] = useState<ScoreLayer>('overall')
@@ -241,13 +244,14 @@ export default function NeighborhoodMap({
     neighborhoodsRef.current = neighborhoods
     recommendationsRef.current = recommendations
     recommendationModeRef.current = recommendationMode
+    showFullMatchColorsRef.current = showFullMatchColors
 
     const map = mapRef.current
     if (map && geojsonRef.current && map.getSource('neighborhoods')) {
       addNeighborhoodMarkers(map, geojsonRef.current, neighborhoodsRef.current)
       updateMapScores()
     }
-  }, [neighborhoods, recommendations, recommendationMode])
+  }, [neighborhoods, recommendations, recommendationMode, showFullMatchColors])
 
   function getRecommendationIndex(neighborhood: any) {
     return recommendationsRef.current.findIndex((result) => {
@@ -300,7 +304,7 @@ export default function NeighborhoodMap({
         const results = recommendationsRef.current
         const match = neighborhood && results[getRecommendationIndex(neighborhood)]
 
-        color = getMatchColor(match, results.length <= 5)
+        color = getMatchColor(match, !showFullMatchColorsRef.current)
         opacity = color === unscoredColor ? 0.35 : 0.75
       }
 
@@ -375,7 +379,7 @@ export default function NeighborhoodMap({
       const index = getRecommendationIndex(neighborhood)
       const results = recommendationsRef.current
       const markerColor = recommendationModeRef.current
-        ? getMatchColor(results[index], results.length <= 5)
+        ? getMatchColor(results[index], !showFullMatchColorsRef.current)
         : score > 0
           ? getScoreColor(score)
           : '#2563eb'
@@ -389,13 +393,18 @@ export default function NeighborhoodMap({
       borough.textContent = neighborhood.borough || 'New York City'
       popupContent.append(borough)
 
-      if (index >= 0 && index < 5) {
+      if (!showFullMatchColorsRef.current && index >= 0 && index < 5) {
         const rank = document.createElement('div')
         rank.textContent = `Match #${index + 1}`
         popupContent.append(rank)
       }
 
-      if (score > 0) {
+      const percentage = getMatchPercentage(results[index])
+      if (recommendationModeRef.current) {
+        const matchText = document.createElement('div')
+        matchText.textContent = percentage === null ? 'Not scored yet' : `${percentage}% match`
+        popupContent.append(matchText)
+      } else if (score > 0) {
         const scoreText = document.createElement('div')
         scoreText.textContent = `Score: ${score.toFixed(1)}/10`
         popupContent.append(scoreText)
@@ -491,9 +500,13 @@ export default function NeighborhoodMap({
 
           if (recommendationModeRef.current) {
             const neighborhood = getPolygonNeighborhood(feature)
-            const match =
-              neighborhood &&
-              recommendationsRef.current[getRecommendationIndex(neighborhood)]
+            if (!neighborhood) {
+              map.getCanvas().style.cursor = ''
+              hoverPopup.remove()
+              return
+            }
+
+            const match = recommendationsRef.current[getRecommendationIndex(neighborhood)]
             const percentage = getMatchPercentage(match)
             const label = percentage === null ? 'Not scored yet' : `${percentage}% match`
 
@@ -518,16 +531,13 @@ export default function NeighborhoodMap({
           const name = getFeatureName(feature) || 'NYC Neighborhood'
           const neighborhood = getPolygonNeighborhood(feature)
 
-          if (onNeighborhoodClickRef.current && (neighborhood || recommendationModeRef.current)) {
+          if (neighborhood && onNeighborhoodClickRef.current) {
             hoverPopup.remove()
-            selectNeighborhood(
-              neighborhood ?? {
-                name,
-                borough: feature.properties?.boroname ?? 'New York City',
-              }
-            )
+            selectNeighborhood(neighborhood)
             return
           }
+
+          if (recommendationModeRef.current) return
 
           const score = Number(feature.properties?.nestMapperScore) || 0
           const label = score > 0
@@ -614,9 +624,9 @@ export default function NeighborhoodMap({
             <div className="space-y-1 text-muted-foreground">
               <p>
                 <span className="mr-2 inline-block h-3 w-3 rounded-sm bg-emerald-600" />
-                {recommendations.length > 5 ? 'High match (75%+)' : 'Top matches'}
+                {showFullMatchColors ? 'High match (75%+)' : 'Top matches'}
               </p>
-              {recommendations.length > 5 && (
+              {showFullMatchColors && (
                 <>
                   <p>
                     <span className="mr-2 inline-block h-3 w-3 rounded-sm bg-amber-500" />
@@ -630,7 +640,7 @@ export default function NeighborhoodMap({
               )}
               <p>
                 <span className="mr-2 inline-block h-3 w-3 rounded-sm bg-gray-400" />
-                Not scored yet
+                Unscored or outside selected borough
               </p>
             </div>
           ) : (
