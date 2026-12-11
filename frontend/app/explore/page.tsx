@@ -37,8 +37,19 @@ function ExploreFromUrl() {
   return <ExploreContent key={query} query={query} />
 }
 
+function normalizeBorough(borough: string) {
+  return borough === 'Bronx' ? 'The Bronx' : borough
+}
+
 function ExploreContent({ query }: { query: string }) {
-  const recommendationMode = new URLSearchParams(query).has('budget')
+  const params = new URLSearchParams(query)
+  const recommendationMode = params.has('budget')
+  const budgetValue = Number(params.get('budget'))
+  const budget = Number.isFinite(budgetValue) && budgetValue > 0 ? budgetValue : 3000
+  const requestedBorough = normalizeBorough(params.get('borough') || 'Any')
+  const resultBorough = boroughs.includes(requestedBorough) && requestedBorough !== 'All'
+    ? requestedBorough
+    : 'Any'
 
   const [neighborhoods, setNeighborhoods] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
@@ -46,6 +57,7 @@ function ExploreContent({ query }: { query: string }) {
 
   const [topMatches, setTopMatches] = useState<any[]>([])
   const [mapMatches, setMapMatches] = useState<any[]>([])
+  const [hasFullScores, setHasFullScores] = useState(false)
   const [matchesLoading, setMatchesLoading] = useState(recommendationMode)
   const [matchesError, setMatchesError] = useState(false)
 
@@ -80,14 +92,12 @@ function ExploreContent({ query }: { query: string }) {
 
     let active = true
     const params = new URLSearchParams(query)
-    const budget = Number(params.get('budget'))
     const transit = Number(params.get('transit_priority') ?? 3)
-    const borough = params.get('borough') || 'Any'
 
     getRecommendations({
       include_all: true,
-      budget: Number.isFinite(budget) && budget > 0 ? budget : 3000,
-      borough: borough === 'Bronx' ? 'The Bronx' : borough,
+      budget,
+      borough: resultBorough,
       transit_priority:
         Number.isInteger(transit) && transit >= 1 && transit <= 5 ? transit : 3,
       life_situation: params.get('life_situation') || '',
@@ -109,9 +119,14 @@ function ExploreContent({ query }: { query: string }) {
           ? data.map_scores
           : recommendations
 
+        const inBorough = (match: any) =>
+          resultBorough === 'Any' ||
+          normalizeBorough((match.neighborhood ?? match).borough) === resultBorough
+
         if (active) {
-          setTopMatches(recommendations.slice(0, 5))
-          setMapMatches(mapScores)
+          setTopMatches(recommendations.filter(inBorough).slice(0, 5))
+          setMapMatches(mapScores.filter(inBorough))
+          setHasFullScores(Array.isArray(data?.map_scores))
         }
       })
       .catch(() => {
@@ -124,10 +139,13 @@ function ExploreContent({ query }: { query: string }) {
     return () => {
       active = false
     }
-  }, [query, recommendationMode])
+  }, [query, recommendationMode, resultBorough, budget])
 
   const mapNeighborhoods = useMemo(() => {
-    const byName = new Map(neighborhoods.map((item) => [item.name, item]))
+    const inBorough = neighborhoods.filter(
+      (item) => resultBorough === 'Any' || normalizeBorough(item.borough) === resultBorough
+    )
+    const byName = new Map(inBorough.map((item) => [item.name, item]))
 
     mapMatches.forEach((result) => {
       const item = result.neighborhood ?? result
@@ -137,14 +155,12 @@ function ExploreContent({ query }: { query: string }) {
     })
 
     return [...byName.values()]
-  }, [neighborhoods, mapMatches])
+  }, [neighborhoods, mapMatches, resultBorough])
 
   const filteredNeighborhoods = useMemo(() => {
     return neighborhoods.filter((neighborhood) => {
       const name = neighborhood.name?.toLowerCase() || ''
-      const borough = neighborhood.borough === 'Bronx'
-        ? 'The Bronx'
-        : neighborhood.borough
+      const borough = normalizeBorough(neighborhood.borough)
 
       return (
         name.includes(search.trim().toLowerCase()) &&
@@ -177,6 +193,11 @@ function ExploreContent({ query }: { query: string }) {
     return typeof rent === 'number' ? `$${rent.toLocaleString()}` : String(rent)
   }
 
+  const topNames = new Set(topMatches.map((match) => (match.neighborhood ?? match).name))
+  const otherMatches = mapMatches.filter(
+    (match) => !topNames.has((match.neighborhood ?? match).name)
+  )
+
   const hasActiveFilters = search.trim() !== '' || selectedBorough !== 'All'
 
   return (
@@ -185,59 +206,70 @@ function ExploreContent({ query }: { query: string }) {
         <div className="mb-6">
           <h1 className="text-3xl font-bold">Explore Neighborhoods</h1>
           <p className="mt-2 text-muted-foreground">
-            Search and explore neighborhoods across New York City.
+            {recommendationMode
+              ? `Neighborhood matches in ${resultBorough === 'Any' ? 'New York City' : resultBorough}.`
+              : 'Search and explore neighborhoods across New York City.'}
           </p>
         </div>
 
-        <div className="mb-5 flex items-center gap-3 rounded-xl border bg-background px-4 py-3">
-          <Search size={20} className="text-muted-foreground" />
-          <input
-            type="text"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search neighborhood..."
-            aria-label="Search neighborhoods"
-            className="w-full bg-transparent outline-none"
-          />
+        {recommendationMode ? (
+          <a href="/explore" className="mb-5 inline-block text-sm font-medium text-primary underline">
+            Explore all neighborhoods
+          </a>
+        ) : (
+          <>
+            <div className="mb-5 flex items-center gap-3 rounded-xl border bg-background px-4 py-3">
+              <Search size={20} className="text-muted-foreground" />
+              <input
+                type="text"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search neighborhood..."
+                aria-label="Search neighborhoods"
+                className="w-full bg-transparent outline-none"
+              />
 
-          {search && (
-            <button
-              type="button"
-              onClick={() => setSearch('')}
-              className="rounded-md p-1 text-muted-foreground hover:bg-muted"
-              aria-label="Clear search"
-            >
-              <X size={18} />
-            </button>
-          )}
-        </div>
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  className="rounded-md p-1 text-muted-foreground hover:bg-muted"
+                  aria-label="Clear search"
+                >
+                  <X size={18} />
+                </button>
+              )}
+            </div>
 
-        <div className="mb-6 flex flex-wrap items-center gap-2">
-          {boroughs.map((borough) => (
-            <button
-              key={borough}
-              type="button"
-              onClick={() => setSelectedBorough(borough)}
-              className={`rounded-full border px-4 py-2 text-sm font-medium transition ${
-                selectedBorough === borough
-                  ? 'bg-primary text-primary-foreground'
-                  : 'bg-background hover:bg-muted'
-              }`}
-            >
-              {borough}
-            </button>
-          ))}
+            <div className="mb-6 flex flex-wrap items-center gap-2">
+              {boroughs.map((borough) => (
+                <button
+                  key={borough}
+                  type="button"
+                  onClick={() => setSelectedBorough(borough)}
+                  className={`rounded-full border px-4 py-2 text-sm font-medium transition ${
+                    selectedBorough === borough
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-background hover:bg-muted'
+                  }`}
+                >
+                  {borough}
+                </button>
+              ))}
 
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={clearFilters}
-              className="ml-1 text-sm font-medium text-muted-foreground hover:text-foreground"
-            >
-              Clear filters
-            </button>
-          )}
-        </div>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="ml-1 text-sm font-medium text-muted-foreground hover:text-foreground"
+                >
+                  Clear filters
+                </button>
+              )}
+            </div>
+
+          </>
+        )}
 
         <div
           className={
@@ -250,6 +282,7 @@ function ExploreContent({ query }: { query: string }) {
             neighborhoods={recommendationMode ? mapNeighborhoods : filteredNeighborhoods}
             recommendations={mapMatches}
             recommendationMode={recommendationMode}
+            showFullMatchColors={hasFullScores}
             onNeighborhoodClick={selectNeighborhood}
           />
 
@@ -299,7 +332,31 @@ function ExploreContent({ query }: { query: string }) {
           )}
         </div>
 
-        {loading && (
+        {recommendationMode && otherMatches.length > 0 && (
+          <section className="mt-6">
+            <h2 className="text-lg font-semibold">Other scored neighborhoods</h2>
+            <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {otherMatches.map((match) => {
+                const neighborhood = match.neighborhood ?? match
+                return (
+                  <button
+                    key={neighborhood.id ?? neighborhood.name}
+                    type="button"
+                    onClick={() => selectNeighborhood(neighborhood, match)}
+                    className="rounded-xl border p-4 text-left transition hover:bg-muted/40"
+                  >
+                    <span className="block font-semibold">{neighborhood.name}</span>
+                    <span className="text-sm text-muted-foreground">
+                      {neighborhood.borough} · {match.match_percentage}% match
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </section>
+        )}
+
+        {!recommendationMode && loading && (
           <div className="flex items-center gap-3 py-8">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-muted border-t-primary" />
             <span className="text-sm text-muted-foreground">
@@ -308,13 +365,13 @@ function ExploreContent({ query }: { query: string }) {
           </div>
         )}
 
-        {error && (
+        {!recommendationMode && error && (
           <p className="mt-5 text-sm text-muted-foreground">
             The neighborhood list is temporarily unavailable.
           </p>
         )}
 
-        {!loading && !error && (
+        {!recommendationMode && !loading && !error && (
           <>
             <p className="mt-6 text-sm text-muted-foreground">
               {filteredNeighborhoods.length}{' '}
@@ -326,12 +383,7 @@ function ExploreContent({ query }: { query: string }) {
                 <button
                   key={neighborhood.id}
                   type="button"
-                  onClick={() => {
-                    const match = mapMatches.find(
-                      (item) => (item.neighborhood ?? item).name === neighborhood.name
-                    )
-                    selectNeighborhood(neighborhood, match)
-                  }}
+                  onClick={() => selectNeighborhood(neighborhood)}
                   className="rounded-xl border p-4 text-left transition hover:bg-muted/40"
                 >
                   <h2 className="text-lg font-semibold">{neighborhood.name}</h2>
@@ -387,12 +439,22 @@ function ExploreContent({ query }: { query: string }) {
                       : 'Not scored yet'}
                   </h3>
 
-                  {Array.isArray(selectedMatch?.reasons) && selectedMatch.reasons.length > 0 && (
-                    <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-                      {selectedMatch.reasons.map((reason: string, index: number) => (
-                        <li key={index}>{reason}</li>
-                      ))}
-                    </ul>
+                  {selectedMatch?.match_percentage != null && (
+                    <>
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        Your monthly budget · ${budget.toLocaleString('en-US')}
+                      </p>
+                      <h4 className="mt-4 text-sm font-semibold">Reasons for this score</h4>
+                      {Array.isArray(selectedMatch.reasons) && selectedMatch.reasons.length > 0 ? (
+                        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+                          {selectedMatch.reasons.map((reason: string, index: number) => (
+                            <li key={index}>{reason}</li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="mt-2 text-sm text-muted-foreground">No reasons available.</p>
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -437,19 +499,43 @@ function ExploreContent({ query }: { query: string }) {
               </div>
 
               <div className="rounded-xl border p-4">
-                <h3 className="font-semibold">Rent</h3>
+                <h3 className="font-semibold">{recommendationMode ? 'Monthly rent' : 'Rent'}</h3>
                 <p className="mt-2 text-sm text-muted-foreground">
-                  {formatRent(selectedNeighborhood)}
+                  {recommendationMode && selectedNeighborhood.rent?.one_bedroom != null
+                    ? `1 bedroom · ${formatRent(selectedNeighborhood)}`
+                    : formatRent(selectedNeighborhood)}
                 </p>
               </div>
 
               <div className="rounded-xl border p-4">
                 <h3 className="font-semibold">Transit</h3>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  {selectedNeighborhood.transit?.description ||
-                    selectedNeighborhood.transit_info ||
-                    'Transit information will appear here.'}
-                </p>
+                {recommendationMode && (
+                  selectedNeighborhood.transit?.nearest_station ||
+                  selectedNeighborhood.transit?.subway_lines
+                ) ? (
+                  <dl className="mt-2 space-y-2 text-sm">
+                    {selectedNeighborhood.transit.nearest_station && (
+                      <div>
+                        <dt className="font-medium">Nearest subway station</dt>
+                        <dd className="text-muted-foreground">{selectedNeighborhood.transit.nearest_station}</dd>
+                      </div>
+                    )}
+                    {selectedNeighborhood.transit.subway_lines && (
+                      <div>
+                        <dt className="font-medium">Subway lines</dt>
+                        <dd className="text-muted-foreground">
+                          {[selectedNeighborhood.transit.subway_lines].flat().join(', ')}
+                        </dd>
+                      </div>
+                    )}
+                  </dl>
+                ) : (
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    {selectedNeighborhood.transit?.description ||
+                      selectedNeighborhood.transit_info ||
+                      'Transit information will appear here.'}
+                  </p>
+                )}
               </div>
             </div>
           </div>
